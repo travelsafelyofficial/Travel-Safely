@@ -76,7 +76,14 @@ const RecenterAutomatically = ({ lat, lng }) => {
     return null;
 };
 
-const Map = ({ userLocation, hazards = [], destination = null, onMapClick }) => {
+const Map = ({
+    userLocation,
+    hazards = [],
+    destination = null,
+    alertRadius = 100,
+    onMapClick,
+    onRouteChange,
+}) => {
     const defaultCenter = [13.7563, 100.5018]; // Bangkok
     const [route, setRoute] = React.useState([]);
 
@@ -84,18 +91,20 @@ const Map = ({ userLocation, hazards = [], destination = null, onMapClick }) => 
         const fetchRoute = async () => {
             if (userLocation && destination) {
                 const roadCoords = await getRoadRoute(userLocation, destination);
-                if (roadCoords) {
-                    setRoute(roadCoords);
-                } else {
-                    setRoute([[userLocation.lat, userLocation.lng], [destination.lat, destination.lng]]);
-                }
+                const nextRoute = roadCoords || [
+                    [userLocation.lat, userLocation.lng],
+                    [destination.lat, destination.lng],
+                ];
+                setRoute(nextRoute);
+                onRouteChange?.(nextRoute);
             } else {
                 setRoute([]);
+                onRouteChange?.([]);
             }
         };
 
         fetchRoute();
-    }, [userLocation, destination]);
+    }, [userLocation, destination, onRouteChange]);
 
     return (
         <MapContainer
@@ -132,7 +141,7 @@ const Map = ({ userLocation, hazards = [], destination = null, onMapClick }) => 
                 <React.Fragment key={hazard.id}>
                     <Circle
                         center={[hazard.position.lat, hazard.position.lng]}
-                        radius={100}
+                        radius={alertRadius}
                         pathOptions={{ color: 'red', fillColor: '#FF0000', fillOpacity: 0.2 }}
                     />
                     <Marker position={[hazard.position.lat, hazard.position.lng]} icon={redHazardIcon}>

@@ -1,66 +1,150 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Map from './components/Map';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useHazardAlerts } from './hooks/useHazardAlerts';
+import { useUserProfile } from './hooks/useUserProfile';
 import AdminLogin from './components/Admin/Login';
 import AdminDashboard from './components/Admin/Dashboard';
-import { Settings, Eye, EyeOff, MapPin } from 'lucide-react';
+import EmergencyModal from './components/EmergencyModal';
+import UserProfileModal from './components/UserProfileModal';
+import RiskStatusCard from './components/RiskStatusCard';
+import { TRANSLATIONS } from './utils/i18n';
+import {
+  Settings,
+  Eye,
+  EyeOff,
+  MapPin,
+  Ambulance,
+  UserCog,
+  Languages,
+  AlertTriangle,
+} from 'lucide-react';
 
 // Mock Hazards for testing
 const MOCK_HAZARDS = [
-  { id: 1, name: 'Construction Zone', position: { lat: 13.7573, lng: 100.5028 } }, // Near default center
+  { id: 1, name: 'Construction Zone', severity: 'high', position: { lat: 13.7573, lng: 100.5028 } },
 ];
+
+const DISPATCH_STORAGE_KEY = 'travel-safely-dispatch-log';
 
 function App() {
   const [isTracking, setIsTracking] = useState(true);
-  const { location, error } = useGeolocation(isTracking);
+  const { location, locationHistory, error } = useGeolocation(isTracking);
   const [showCoords, setShowCoords] = useState(false);
+  const [routeCoords, setRouteCoords] = useState([]);
 
-  // Initialize from localStorage or fallback to MOCK
+  const {
+    profile,
+    deviceIp,
+    ipStatus,
+    allProfiles,
+    updateProfile,
+    applyAgePreset,
+    toggleLanguage,
+  } = useUserProfile();
+
+  const language = profile.language === 'th' ? 'th' : 'en';
+  const t = TRANSLATIONS[language];
+  const isSeniorMode = profile.ageGroup === 'senior';
+
+  // Initialize hazards from localStorage or fallback to MOCK
   const [hazards, setHazards] = useState(() => {
     const saved = localStorage.getItem('hazard-nav-data');
     return saved ? JSON.parse(saved) : MOCK_HAZARDS;
   });
 
-  // Save to localStorage whenever hazards change
   useEffect(() => {
     localStorage.setItem('hazard-nav-data', JSON.stringify(hazards));
   }, [hazards]);
+
+  // Persistent hospital emergency dispatch log
+  const [dispatchLog, setDispatchLog] = useState(() => {
+    try {
+      const saved = localStorage.getItem(DISPATCH_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(dispatchLog));
+  }, [dispatchLog]);
 
   const [masterPasscode, setMasterPasscode] = useState(() => {
     return localStorage.getItem('hazard-nav-passcode') || '0142';
   });
 
-  // Recovery code for resetting the master passcode
   const RECOVERY_CODE = '0135';
 
   useEffect(() => {
     localStorage.setItem('hazard-nav-passcode', masterPasscode);
   }, [masterPasscode]);
 
-  const { activeAlert } = useHazardAlerts(location, hazards);
-  const [destination, setDestination] = useState(null);
+  const [emergencyModal, setEmergencyModal] = useState({
+    isOpen: false,
+    initialStage: 'select',
+    initialAlertType: null,
+    autoTriggered: false,
+  });
 
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [destination, setDestination] = useState(null);
   const [view, setView] = useState('user'); // user, login, admin
+
+  const handleAutoEmergency = useCallback((alertType) => {
+    setEmergencyModal((prev) => {
+      if (prev.isOpen) return prev;
+      return {
+        isOpen: true,
+        initialStage: 'countdown',
+        initialAlertType: alertType || 'ai_crash',
+        autoTriggered: true,
+      };
+    });
+  }, []);
+
+  const { activeAlert, riskEvaluation } = useHazardAlerts({
+    userLocation: location,
+    locationHistory,
+    hazards,
+    routeCoords,
+    profile,
+    onAutoEmergency: handleAutoEmergency,
+  });
+
+  const handleOpenManualEmergency = () => {
+    setEmergencyModal({
+      isOpen: true,
+      initialStage: 'select',
+      initialAlertType: null,
+      autoTriggered: false,
+    });
+  };
+
+  const handleCloseEmergency = () => {
+    setEmergencyModal((prev) => ({ ...prev, isOpen: false }));
+  };
+
+  const handleDispatchComplete = useCallback((record) => {
+    setDispatchLog((prev) => [record, ...prev].slice(0, 50));
+  }, []);
 
   const handleLogin = () => setView('admin');
   const handleLogout = () => setView('user');
 
-  const handleMapClick = (e) => {
-    if (view === 'user') {
-      setDestination({ lat: e.latLng.lat(), lng: e.latLng.lng() });
-    }
-  };
+  const handleMapClick = useCallback(
+    (e) => {
+      if (view === 'user') {
+        setDestination({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+      }
+    },
+    [view]
+  );
 
   const handleClearNavigation = () => setDestination(null);
-
-  const handleAddHazard = (hazard) => {
-    setHazards(prev => [...prev, hazard]);
-  };
-
-  const handleDeleteHazard = (id) => {
-    setHazards(prev => prev.filter(h => h.id !== id));
-  };
+  const handleAddHazard = (hazard) => setHazards((prev) => [...prev, hazard]);
+  const handleDeleteHazard = (id) => setHazards((prev) => prev.filter((h) => h.id !== id));
 
   if (view === 'login') {
     return (
@@ -82,88 +166,216 @@ function App() {
         onLogout={handleLogout}
         currentLocation={location}
         geoError={error}
+        language={language}
+        dispatchLog={dispatchLog}
+        onClearDispatchLog={() => setDispatchLog([])}
+        ipProfiles={allProfiles}
       />
     );
   }
 
   return (
-    <div className="relative w-full h-screen bg-black">
+    <div className="relative w-full h-screen bg-black overflow-hidden">
       {error && error !== 'Timeout expired' && (
         <div className="absolute top-4 left-1/2 transform -translate-x-1/2 z-[9999] bg-red-600/90 backdrop-blur-sm text-white px-4 py-2 rounded-lg shadow-lg text-sm font-medium">
           {error}
         </div>
       )}
 
-      {/* Hazard Alert Banner */}
+      {/* Top Left Status: Simplified Senior Mode vs Full AI Risk HUD */}
+      <div className="absolute top-4 left-4 z-[1000] flex flex-col gap-2 max-w-[calc(100vw-11rem)]">
+        {isSeniorMode ? (
+          <div className="bg-emerald-700 text-white px-4 py-2.5 rounded-2xl shadow-xl border-2 border-emerald-300 font-bold text-base flex items-center gap-2">
+            <span>{t.seniorModeBadge}</span>
+          </div>
+        ) : (
+          <RiskStatusCard riskEvaluation={riskEvaluation} language={language} />
+        )}
+      </div>
+
+      {/* Top Right Controls: Language Toggle & Profile Chip */}
+      <div className="absolute top-4 right-4 z-[1000] flex items-center gap-2">
+        <button
+          onClick={toggleLanguage}
+          className={`bg-white/95 hover:bg-white text-gray-900 font-bold shadow-lg border border-gray-200 flex items-center gap-1.5 transition-colors ${
+            isSeniorMode ? 'px-4 py-3 rounded-2xl text-base' : 'px-3 py-2 rounded-xl text-xs'
+          }`}
+          title={t.profile.language}
+        >
+          <Languages className={isSeniorMode ? 'w-5 h-5' : 'w-4 h-4'} />
+          <span>{language === 'th' ? 'ไทย' : 'EN'}</span>
+        </button>
+
+        <button
+          onClick={() => setProfileModalOpen(true)}
+          className={`bg-white/95 hover:bg-white text-gray-900 font-bold shadow-lg border border-gray-200 flex items-center gap-2 transition-colors ${
+            isSeniorMode ? 'px-4 py-3 rounded-2xl text-base' : 'px-3 py-2 rounded-xl text-xs'
+          }`}
+          title={t.profileSettings}
+        >
+          <UserCog className={isSeniorMode ? 'w-5 h-5 text-blue-600' : 'w-4 h-4 text-blue-600'} />
+          <span className="hidden sm:inline">{profile.displayName}</span>
+        </button>
+
+        {isSeniorMode && (
+          <button
+            onClick={() => setView('login')}
+            className="bg-gray-900/90 hover:bg-black text-white p-3 rounded-2xl shadow-lg"
+            title={t.adminAccess}
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      {/* Integrated Hazard & AI Risk Alert Banner */}
       {activeAlert && (
-        <div className="fixed top-6 left-[42%] transform -translate-x-1/2 z-[10000] w-full max-w-sm px-4">
-          <div className="bg-red-600/95 backdrop-blur-md text-white px-5 py-5 rounded-2xl shadow-2xl border-4 border-red-400 flex flex-col items-center text-center gap-2">
+        <div
+          className={`fixed left-1/2 transform -translate-x-1/2 z-[10000] w-full px-4 ${
+            isSeniorMode ? 'top-20 max-w-lg' : 'top-24 sm:top-6 max-w-sm'
+          }`}
+        >
+          <div
+            className={`${
+              activeAlert.type === 'ai' ? 'bg-orange-600/95 border-orange-300' : 'bg-red-600/95 border-red-300'
+            } backdrop-blur-md text-white px-5 py-5 rounded-2xl shadow-2xl border-4 flex flex-col items-center text-center gap-2`}
+          >
             <div className="bg-white p-3 rounded-full shadow-md">
-              <svg className="w-8 h-8 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
+              <AlertTriangle
+                className={`${isSeniorMode ? 'w-10 h-10' : 'w-8 h-8'} ${
+                  activeAlert.type === 'ai' ? 'text-orange-600' : 'text-red-600'
+                }`}
+              />
             </div>
             <div>
-              <h3 className="font-bold text-xl tracking-tight leading-tight">HAZARD WARNING</h3>
-              <p className="font-medium text-sm opacity-90">{activeAlert}</p>
+              <h3 className={`font-black tracking-tight leading-tight ${isSeniorMode ? 'text-2xl' : 'text-xl'}`}>
+                {activeAlert.title}
+              </h3>
+              <p className={`font-semibold opacity-95 mt-1 ${isSeniorMode ? 'text-lg' : 'text-sm'}`}>
+                {activeAlert.message}
+              </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Controls Container */}
-      <div className="absolute bottom-28 right-4 z-[1000] flex flex-col gap-3 items-end">
-        {/* GPS Coordinates Display (Animated) */}
-        {showCoords && location && (
-          <div className="bg-white/90 backdrop-blur-md px-4 py-2 rounded-xl shadow-lg border border-blue-200 text-blue-800 font-mono text-xs mb-1 animate-in slide-in-from-right-4 fade-in duration-300">
-            {location.lat.toFixed(6)}, {location.lng.toFixed(6)}
-          </div>
-        )}
+      {/* Senior Simplified Mode Bottom Dock vs Standard Mode Controls */}
+      {isSeniorMode ? (
+        <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md flex flex-col gap-3">
+          {destination ? (
+            <button
+              onClick={handleClearNavigation}
+              className="w-full bg-gray-900 hover:bg-black text-white py-4 px-6 rounded-2xl shadow-2xl font-black text-xl border-2 border-white"
+            >
+              {t.seniorNavHome}
+            </button>
+          ) : (
+            <div className="bg-white/95 text-gray-800 text-center py-2.5 px-4 rounded-xl shadow font-bold text-base">
+              {t.seniorTapMap}
+            </div>
+          )}
 
-        <div className="flex flex-col gap-3">
-          {/* Watch GPS Toggle */}
           <button
-            onClick={() => setShowCoords(!showCoords)}
-            className={`p-3 rounded-full shadow-lg transition-all ${showCoords ? 'bg-blue-600 text-white scale-110' : 'bg-white text-blue-600 hover:bg-blue-50'}`}
-            title="Watch GPS"
+            onClick={handleOpenManualEmergency}
+            className="w-full bg-red-600 hover:bg-red-700 text-white py-5 px-6 rounded-2xl shadow-2xl font-black text-xl border-4 border-white flex items-center justify-center gap-3 active:scale-98 transition-transform"
           >
-            <MapPin className="w-6 h-6" />
-          </button>
-
-          {/* Tracking Toggle */}
-          <button
-            onClick={() => setIsTracking(!isTracking)}
-            className={`p-3 rounded-full shadow-lg transition-colors text-white ${isTracking ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-500 hover:bg-red-600'}`}
-            title={isTracking ? "Stop Tracking" : "Start Tracking"}
-          >
-            {isTracking ? <Eye className="w-6 h-6" /> : <EyeOff className="w-6 h-6" />}
-          </button>
-
-          {/* Admin Button */}
-          <button
-            onClick={() => setView('login')}
-            className="bg-gray-800 text-white p-3 rounded-full shadow-lg hover:bg-gray-700 transition-colors"
-            title="Admin Access"
-          >
-            <Settings className="w-6 h-6" />
+            <Ambulance className="w-8 h-8 shrink-0" />
+            <span>{t.seniorHelpButton}</span>
           </button>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Standard Controls Stack */}
+          <div className="absolute bottom-24 right-4 z-[1000] flex flex-col gap-3 items-end">
+            {showCoords && location && (
+              <div className="bg-white/90 backdrop-blur-md px-4 py-2 rounded-xl shadow-lg border border-blue-200 text-blue-800 font-mono text-xs mb-1">
+                {location.lat.toFixed(6)}, {location.lng.toFixed(6)}
+              </div>
+            )}
 
-      {destination && (
-        <button
-          onClick={handleClearNavigation}
-          className="absolute bottom-40 left-1/2 transform -translate-x-1/2 z-[9999] bg-red-600 text-white px-8 py-4 rounded-2xl shadow-2xl hover:bg-red-700 font-black text-xl border-2 border-red-400 animate-pulse"
-        >
-          End Navigation
-        </button>
+            <div className="flex flex-col gap-3">
+              {/* Hospital Emergency SOS Button */}
+              <button
+                onClick={handleOpenManualEmergency}
+                className="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-full shadow-xl border-2 border-white font-black flex items-center gap-2 transition-transform hover:scale-105"
+                title={t.emergencyShort}
+              >
+                <Ambulance className="w-6 h-6" />
+                <span>{t.sosButton}</span>
+              </button>
+
+              <button
+                onClick={() => setShowCoords(!showCoords)}
+                className={`p-3 rounded-full shadow-lg transition-all ${
+                  showCoords ? 'bg-blue-600 text-white scale-110' : 'bg-white text-blue-600 hover:bg-blue-50'
+                }`}
+                title={t.watchGps}
+              >
+                <MapPin className="w-6 h-6" />
+              </button>
+
+              <button
+                onClick={() => setIsTracking(!isTracking)}
+                className={`p-3 rounded-full shadow-lg transition-colors text-white ${
+                  isTracking ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-500 hover:bg-red-600'
+                }`}
+                title={isTracking ? t.stopTracking : t.startTracking}
+              >
+                {isTracking ? <Eye className="w-6 h-6" /> : <EyeOff className="w-6 h-6" />}
+              </button>
+
+              <button
+                onClick={() => setView('login')}
+                className="bg-gray-800 text-white p-3 rounded-full shadow-lg hover:bg-gray-700 transition-colors"
+                title={t.adminAccess}
+              >
+                <Settings className="w-6 h-6" />
+              </button>
+            </div>
+          </div>
+
+          {destination && (
+            <button
+              onClick={handleClearNavigation}
+              className="absolute bottom-8 left-1/2 transform -translate-x-1/2 z-[9999] bg-red-600 text-white px-8 py-4 rounded-2xl shadow-2xl hover:bg-red-700 font-black text-xl border-2 border-red-400 animate-pulse"
+            >
+              {t.endNavigation}
+            </button>
+          )}
+        </>
       )}
 
       <Map
         userLocation={location}
         hazards={hazards}
         destination={destination}
+        alertRadius={profile.alertRadius || 100}
         onMapClick={handleMapClick}
+        onRouteChange={setRouteCoords}
+      />
+
+      {emergencyModal.isOpen && (
+        <EmergencyModal
+          initialStage={emergencyModal.initialStage}
+          initialAlertType={emergencyModal.initialAlertType}
+          autoTriggered={emergencyModal.autoTriggered}
+          userLocation={location}
+          riskEvaluation={riskEvaluation}
+          profile={profile}
+          language={language}
+          onClose={handleCloseEmergency}
+          onDispatchComplete={handleDispatchComplete}
+        />
+      )}
+
+      <UserProfileModal
+        isOpen={profileModalOpen}
+        profile={profile}
+        deviceIp={deviceIp}
+        ipStatus={ipStatus}
+        onUpdateProfile={updateProfile}
+        onApplyAgePreset={applyAgePreset}
+        onClose={() => setProfileModalOpen(false)}
       />
     </div>
   );
