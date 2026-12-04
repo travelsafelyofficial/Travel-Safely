@@ -8,6 +8,8 @@ import AdminDashboard from './components/Admin/Dashboard';
 import EmergencyModal from './components/EmergencyModal';
 import UserProfileModal from './components/UserProfileModal';
 import RiskStatusCard from './components/RiskStatusCard';
+import PlaceSearchBar from './components/PlaceSearchBar';
+import PlaceDetailsSheet from './components/PlaceDetailsSheet';
 import { TRANSLATIONS } from './utils/i18n';
 import {
   Settings,
@@ -90,6 +92,8 @@ function App() {
 
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [destination, setDestination] = useState(null);
+  const [selectedPlace, setSelectedPlace] = useState(null);
+  const [routeSummary, setRouteSummary] = useState(null);
   const [view, setView] = useState('user'); // user, login, admin
 
   const handleAutoEmergency = useCallback((alertType) => {
@@ -136,13 +140,29 @@ function App() {
   const handleMapClick = useCallback(
     (e) => {
       if (view === 'user') {
+        setSelectedPlace(null);
         setDestination({ lat: e.latLng.lat(), lng: e.latLng.lng() });
       }
     },
     [view]
   );
 
-  const handleClearNavigation = () => setDestination(null);
+  const handleSelectPlace = useCallback((place) => {
+    setSelectedPlace(place);
+    setDestination(null);
+    setRouteSummary(null);
+  }, []);
+
+  const handleStartPlaceNavigation = useCallback((place) => {
+    if (!place) return;
+    setSelectedPlace(place);
+    setDestination({ lat: place.lat, lng: place.lng, name: place.name });
+  }, []);
+
+  const handleClearNavigation = () => {
+    setDestination(null);
+    setRouteSummary(null);
+  };
   const handleAddHazard = (hazard) => setHazards((prev) => [...prev, hazard]);
   const handleDeleteHazard = (id) => setHazards((prev) => prev.filter((h) => h.id !== id));
 
@@ -182,50 +202,72 @@ function App() {
         </div>
       )}
 
-      {/* Top Left Status: Simplified Senior Mode vs Full AI Risk HUD */}
-      <div className="absolute top-4 left-4 z-[1000] flex flex-col gap-2 max-w-[calc(100vw-11rem)]">
-        {isSeniorMode ? (
-          <div className="bg-emerald-700 text-white px-4 py-2.5 rounded-2xl shadow-xl border-2 border-emerald-300 font-bold text-base flex items-center gap-2">
-            <span>{t.seniorModeBadge}</span>
+      {/* Top Bar: Travel Search + Controls + Risk HUD */}
+      <div className="absolute top-3 left-3 right-3 z-[1100] pointer-events-none flex flex-col gap-2">
+        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-2">
+          <div className="pointer-events-auto w-full md:max-w-lg">
+            <PlaceSearchBar
+              userLocation={location}
+              language={language}
+              isSeniorMode={isSeniorMode}
+              onSelectPlace={handleSelectPlace}
+            />
           </div>
-        ) : (
-          <RiskStatusCard riskEvaluation={riskEvaluation} language={language} />
-        )}
-      </div>
 
-      {/* Top Right Controls: Language Toggle & Profile Chip */}
-      <div className="absolute top-4 right-4 z-[1000] flex items-center gap-2">
-        <button
-          onClick={toggleLanguage}
-          className={`bg-white/95 hover:bg-white text-gray-900 font-bold shadow-lg border border-gray-200 flex items-center gap-1.5 transition-colors ${
-            isSeniorMode ? 'px-4 py-3 rounded-2xl text-base' : 'px-3 py-2 rounded-xl text-xs'
-          }`}
-          title={t.profile.language}
-        >
-          <Languages className={isSeniorMode ? 'w-5 h-5' : 'w-4 h-4'} />
-          <span>{language === 'th' ? 'ไทย' : 'EN'}</span>
-        </button>
+          <div className="pointer-events-auto flex items-center justify-between md:justify-end gap-2 shrink-0">
+            <div className="md:hidden">
+              {isSeniorMode ? (
+                <div className="bg-emerald-700 text-white px-3 py-1.5 rounded-xl shadow-lg border border-emerald-300 font-bold text-xs">
+                  {t.seniorModeBadge}
+                </div>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={toggleLanguage}
+                className={`bg-white/95 hover:bg-white text-gray-900 font-bold shadow-lg border border-gray-200 flex items-center gap-1.5 transition-colors ${
+                  isSeniorMode ? 'px-4 py-3 rounded-2xl text-base' : 'px-3 py-2 rounded-xl text-xs'
+                }`}
+                title={t.profile.language}
+              >
+                <Languages className={isSeniorMode ? 'w-5 h-5' : 'w-4 h-4'} />
+                <span>{language === 'th' ? 'ไทย' : 'EN'}</span>
+              </button>
 
-        <button
-          onClick={() => setProfileModalOpen(true)}
-          className={`bg-white/95 hover:bg-white text-gray-900 font-bold shadow-lg border border-gray-200 flex items-center gap-2 transition-colors ${
-            isSeniorMode ? 'px-4 py-3 rounded-2xl text-base' : 'px-3 py-2 rounded-xl text-xs'
-          }`}
-          title={t.profileSettings}
-        >
-          <UserCog className={isSeniorMode ? 'w-5 h-5 text-blue-600' : 'w-4 h-4 text-blue-600'} />
-          <span className="hidden sm:inline">{profile.displayName}</span>
-        </button>
+              <button
+                onClick={() => setProfileModalOpen(true)}
+                className={`bg-white/95 hover:bg-white text-gray-900 font-bold shadow-lg border border-gray-200 flex items-center gap-2 transition-colors ${
+                  isSeniorMode ? 'px-4 py-3 rounded-2xl text-base' : 'px-3 py-2 rounded-xl text-xs'
+                }`}
+                title={t.profileSettings}
+              >
+                <UserCog className={isSeniorMode ? 'w-5 h-5 text-blue-600' : 'w-4 h-4 text-blue-600'} />
+                <span className="hidden sm:inline">{profile.displayName}</span>
+              </button>
 
-        {isSeniorMode && (
-          <button
-            onClick={() => setView('login')}
-            className="bg-gray-900/90 hover:bg-black text-white p-3 rounded-2xl shadow-lg"
-            title={t.adminAccess}
-          >
-            <Settings className="w-5 h-5" />
-          </button>
-        )}
+              {isSeniorMode && (
+                <button
+                  onClick={() => setView('login')}
+                  className="bg-gray-900/90 hover:bg-black text-white p-3 rounded-2xl shadow-lg"
+                  title={t.adminAccess}
+                >
+                  <Settings className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Status / AI Risk HUD */}
+        <div className="pointer-events-auto self-start max-w-[calc(100vw-1.5rem)]">
+          {isSeniorMode ? (
+            <div className="hidden md:flex bg-emerald-700 text-white px-4 py-2.5 rounded-2xl shadow-xl border-2 border-emerald-300 font-bold text-base items-center gap-2">
+              <span>{t.seniorModeBadge}</span>
+            </div>
+          ) : (
+            <RiskStatusCard riskEvaluation={riskEvaluation} language={language} />
+          )}
+        </div>
       </div>
 
       {/* Integrated Hazard & AI Risk Alert Banner */}
@@ -262,18 +304,19 @@ function App() {
       {/* Senior Simplified Mode Bottom Dock vs Standard Mode Controls */}
       {isSeniorMode ? (
         <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-[1000] w-[calc(100%-2rem)] max-w-md flex flex-col gap-3">
-          {destination ? (
-            <button
-              onClick={handleClearNavigation}
-              className="w-full bg-gray-900 hover:bg-black text-white py-4 px-6 rounded-2xl shadow-2xl font-black text-xl border-2 border-white"
-            >
-              {t.seniorNavHome}
-            </button>
-          ) : (
-            <div className="bg-white/95 text-gray-800 text-center py-2.5 px-4 rounded-xl shadow font-bold text-base">
-              {t.seniorTapMap}
-            </div>
-          )}
+          {!selectedPlace &&
+            (destination ? (
+              <button
+                onClick={handleClearNavigation}
+                className="w-full bg-gray-900 hover:bg-black text-white py-4 px-6 rounded-2xl shadow-2xl font-black text-xl border-2 border-white"
+              >
+                {t.seniorNavHome}
+              </button>
+            ) : (
+              <div className="bg-white/95 text-gray-800 text-center py-2.5 px-4 rounded-xl shadow font-bold text-base">
+                {t.seniorTapMap}
+              </div>
+            ))}
 
           <button
             onClick={handleOpenManualEmergency}
@@ -334,7 +377,7 @@ function App() {
             </div>
           </div>
 
-          {destination && (
+          {destination && !selectedPlace && (
             <button
               onClick={handleClearNavigation}
               className="absolute bottom-8 left-1/2 transform -translate-x-1/2 z-[9999] bg-red-600 text-white px-8 py-4 rounded-2xl shadow-2xl hover:bg-red-700 font-black text-xl border-2 border-red-400 animate-pulse"
@@ -345,13 +388,31 @@ function App() {
         </>
       )}
 
+      <PlaceDetailsSheet
+        place={selectedPlace}
+        isNavigating={Boolean(
+          destination &&
+            selectedPlace &&
+            Math.abs(destination.lat - selectedPlace.lat) < 0.0001 &&
+            Math.abs(destination.lng - selectedPlace.lng) < 0.0001
+        )}
+        routeSummary={routeSummary}
+        language={language}
+        isSeniorMode={isSeniorMode}
+        onNavigate={handleStartPlaceNavigation}
+        onEndNavigation={handleClearNavigation}
+        onClose={() => setSelectedPlace(null)}
+      />
+
       <Map
         userLocation={location}
         hazards={hazards}
         destination={destination}
+        focusLocation={selectedPlace}
         alertRadius={profile.alertRadius || 100}
         onMapClick={handleMapClick}
         onRouteChange={setRouteCoords}
+        onRouteSummaryChange={setRouteSummary}
       />
 
       {emergencyModal.isOpen && (

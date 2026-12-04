@@ -1,4 +1,4 @@
-export const getRoadRoute = async (start, end) => {
+export const getRoadRouteDetails = async (start, end) => {
     if (!start || !end) return null;
 
     try {
@@ -13,12 +13,21 @@ export const getRoadRoute = async (start, end) => {
             return null;
         }
 
-        // Return the coordinates [lat, lng] for Polyline
-        // OSRM returns [lng, lat], so we need to reverse them for Leaflet
-        const coordinates = data.routes[0].geometry.coordinates.map(coord => [coord[1], coord[0]]);
-        return coordinates;
+        const primaryRoute = data.routes[0];
+        // OSRM returns [lng, lat], so we reverse them for Leaflet
+        const coordinates = primaryRoute.geometry.coordinates.map(coord => [coord[1], coord[0]]);
+        return {
+            coordinates,
+            distanceMeters: primaryRoute.distance ?? null,
+            durationSeconds: primaryRoute.duration ?? null,
+        };
     } catch (error) {
         console.error('Failed to fetch road route:', error);
         return null;
     }
+};
+
+export const getRoadRoute = async (start, end) => {
+    const details = await getRoadRouteDetails(start, end);
+    return details ? details.coordinates : null;
 };
